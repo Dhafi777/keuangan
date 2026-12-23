@@ -1,0 +1,17 @@
+<?php
+
+use App\Http\Controllers\GeneralLedgerController;
+use App\Http\Controllers\JournalEntryController;
+use Illuminate\Support\Facades\Route;
+
+Route::redirect('/', '/jurnal-umum');
+
+Route::post('jurnal-umum/{journalEntry}/restore', [JournalEntryController::class, 'restore'])
+    ->withTrashed()
+    ->name('jurnal-umum.restore');
+
+Route::resource('jurnal-umum', JournalEntryController::class)
+    ->parameters(['jurnal-umum' => 'journalEntry']);
+
+Route::get('buku-besar', [GeneralLedgerController::class, 'index'])
+    ->name('buku-besar.index');
