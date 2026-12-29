@@ -34,4 +34,9 @@ class Account extends Model
     {
         return $this->hasMany(JournalEntryLine::class);
     }
+
+    public function openingBalances(): HasMany
+    {
+        return $this->hasMany(AccountOpeningBalance::class);
+    }
 }

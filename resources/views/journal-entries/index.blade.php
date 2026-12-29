@@ -12,9 +12,9 @@
                class="px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition">
                 Buku Besar
             </a>
-            <a href="{{ route('jurnal-umum.create', $status === 'saldo_awal' ? ['type' => 'opening'] : []) }}"
-            class="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition">
-                {{ $status === 'saldo_awal' ? '+ Tambah Saldo Awal' : '+ Tambah' }}
+            <a href="{{ route('jurnal-umum.create') }}"
+               class="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition">
+                + Tambah
             </a>
         </div>
     </div>
@@ -26,6 +26,8 @@
         <form method="GET" action="{{ route('jurnal-umum.index') }}"
               class="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <input type="hidden" name="status" value="{{ $status }}">
+            <input type="hidden" name="sort" value="{{ $sort }}">
+            <input type="hidden" name="dir" value="{{ $dir }}">
 
             <div class="flex flex-wrap items-center gap-2">
                 <input
@@ -62,10 +64,8 @@
         @php
             $tabs = [
                 'semua'       => 'Semua',
-                'harian'      => 'Jurnal Harian',
                 'ada_bukti'   => 'Ada Bukti',
                 'tanpa_bukti' => 'Tanpa Bukti',
-                'saldo_awal'  => 'Saldo Awal',
                 'terhapus'    => 'Terhapus',
             ];
             $hasFilter = request()->filled('q') || request()->filled('start_date') || request()->filled('end_date');
@@ -94,14 +94,63 @@
         {{-- Tabel --}}
         <div class="overflow-x-auto">
             <table class="w-full text-sm">
+               @php
+            $sortUrl = function (string $column) use ($sort, $dir) {
+                $nextDir = ($sort === $column && $dir === 'desc') ? 'asc' : 'desc';
+                return route('jurnal-umum.index', array_merge(request()->except('page'), [
+                    'sort' => $column,
+                    'dir'  => $nextDir,
+                ]));
+            };
+
+            $sortIcon = function (string $column) use ($sort, $dir) {
+                if ($sort !== $column) {
+                    return '↕';
+                }
+                return $dir === 'asc' ? '↑' : '↓';
+            };
+
+            $sortTitle = function (string $column) use ($sort, $dir) {
+                $isDescNow = $sort === $column && $dir === 'desc';
+                if ($column === 'date') {
+                    return $isDescNow ? 'Urutkan dari tanggal terlama' : 'Urutkan dari tanggal terbaru';
+                }
+                return $isDescNow ? 'Urutkan dari nominal terkecil' : 'Urutkan dari nominal terbesar';
+            };
+        @endphp
+
+        {{-- Tabel --}}
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm">
                 <thead class="bg-slate-50 text-slate-500 text-xs uppercase tracking-wider border-b border-slate-200">
                     <tr>
-                        <th class="px-4 py-3 text-left">Tanggal</th>
+                        <th class="px-4 py-3 text-left">
+                            <a href="{{ $sortUrl('date') }}"
+                               title="{{ $sortTitle('date') }}"
+                               class="inline-flex items-center gap-1 select-none transition hover:text-blue-600 {{ $sort === 'date' ? 'text-blue-600' : '' }}">
+                                <span>Tanggal</span>
+                                <span class="{{ $sort === 'date' ? 'text-blue-600' : 'text-slate-300' }}">{{ $sortIcon('date') }}</span>
+                            </a>
+                        </th>
                         <th class="px-4 py-3 text-left">Nomor</th>
                         <th class="px-4 py-3 text-left">Keterangan</th>
                         <th class="px-4 py-3 text-left">Akun (Ref.)</th>
-                        <th class="px-4 py-3 text-right">Debit</th>
-                        <th class="px-4 py-3 text-right">Kredit</th>
+                        <th class="px-4 py-3 text-right">
+                            <a href="{{ $sortUrl('debit') }}"
+                               title="{{ $sortTitle('debit') }}"
+                               class="inline-flex items-center justify-end gap-1 select-none transition hover:text-blue-600 {{ $sort === 'debit' ? 'text-blue-600' : '' }}">
+                                <span>Debit</span>
+                                <span class="{{ $sort === 'debit' ? 'text-blue-600' : 'text-slate-300' }}">{{ $sortIcon('debit') }}</span>
+                            </a>
+                        </th>
+                        <th class="px-4 py-3 text-right">
+                            <a href="{{ $sortUrl('credit') }}"
+                               title="{{ $sortTitle('credit') }}"
+                               class="inline-flex items-center justify-end gap-1 select-none transition hover:text-blue-600 {{ $sort === 'credit' ? 'text-blue-600' : '' }}">
+                                <span>Kredit</span>
+                                <span class="{{ $sort === 'credit' ? 'text-blue-600' : 'text-slate-300' }}">{{ $sortIcon('credit') }}</span>
+                            </a>
+                        </th>
                         <th class="px-4 py-3 text-center">Bukti</th>
                         <th class="px-4 py-3 text-right">Aksi</th>
                     </tr>
@@ -109,29 +158,20 @@
                 <tbody class="divide-y divide-slate-100">
                     @forelse ($entries as $entry)
                         @php
-                            $isOpening = $entry->entry_type === 'opening';
                             $refCodes = $entry->lines->pluck('account.code')->unique()->implode(', ');
                         @endphp
-                        <tr class="transition {{ $isOpening ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-slate-50/70' }}">
+                        <tr class="hover:bg-slate-50/70 transition">
                             <td class="px-4 py-3 whitespace-nowrap text-slate-600">
                                 {{ $entry->transaction_date->format('d/m/Y') }}
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap font-medium">
-                                <div class="flex items-center gap-2">
-                                    @if ($status === 'terhapus')
-                                        <span class="text-slate-500">{{ $entry->entry_number }}</span>
-                                    @else
-                                        <a href="{{ route('jurnal-umum.show', $entry) }}" class="text-blue-600 hover:underline">
-                                            {{ $entry->entry_number }}
-                                        </a>
-                                    @endif
-
-                                    @if ($isOpening)
-                                        <span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
-                                            Saldo Awal
-                                        </span>
-                                    @endif
-                                </div>
+                                @if ($status === 'terhapus')
+                                    <span class="text-slate-500">{{ $entry->entry_number }}</span>
+                                @else
+                                    <a href="{{ route('jurnal-umum.show', $entry) }}" class="text-blue-600 hover:underline">
+                                        {{ $entry->entry_number }}
+                                    </a>
+                                @endif
                             </td>
                             <td class="px-4 py-3 text-slate-800 max-w-xs truncate" title="{{ $entry->description }}">
                                 {{ $entry->description }}
@@ -158,7 +198,7 @@
                                 @endif
                             </td>
                             <td class="px-4 py-3 text-right whitespace-nowrap">
-                               @if ($status === 'terhapus')
+                                @if ($status === 'terhapus')
                                     <div class="inline-flex items-center gap-2">
                                         <form method="POST" action="{{ route('jurnal-umum.restore', $entry->id) }}" class="inline">
                                             @csrf
@@ -169,8 +209,8 @@
                                         </form>
 
                                         <form method="POST" action="{{ route('jurnal-umum.force-delete', $entry->id) }}"
-                                            onsubmit="return confirm('PERINGATAN: Jurnal {{ $entry->entry_number }} dan file buktinya akan dihapus PERMANEN dari database dan tidak bisa dipulihkan lagi. Lanjutkan?')"
-                                            class="inline">
+                                              onsubmit="return confirm('PERINGATAN: Jurnal {{ $entry->entry_number }} dan file buktinya akan dihapus PERMANEN dari database dan tidak bisa dipulihkan lagi. Lanjutkan?')"
+                                              class="inline">
                                             @csrf
                                             @method('DELETE')
                                             <button type="submit"
@@ -184,7 +224,7 @@
                                         <a href="{{ route('jurnal-umum.edit', $entry) }}"
                                            class="text-xs font-medium text-blue-600 hover:underline">Edit</a>
                                         <form method="POST" action="{{ route('jurnal-umum.destroy', $entry) }}"
-                                              onsubmit="return confirm('Pindahkan {{ $isOpening ? 'Saldo Awal' : 'jurnal' }} {{ $entry->entry_number }} ke tab Terhapus?')"
+                                              onsubmit="return confirm('Pindahkan jurnal {{ $entry->entry_number }} ke tab Terhapus?')"
                                               class="inline">
                                             @csrf
                                             @method('DELETE')
@@ -220,56 +260,17 @@
                     @endforelse
                 </tbody>
 
-                @php
-                    $hasRegular = ((float) ($regularTotals->debit ?? 0) > 0) || ((float) ($regularTotals->credit ?? 0) > 0);
-                    $hasOpening = ((float) ($openingTotals->debit ?? 0) > 0) || ((float) ($openingTotals->credit ?? 0) > 0);
-                @endphp
-                <tfoot class="bg-slate-50 border-t border-slate-200 text-slate-900">
-                    @if ($status === 'semua' && $hasOpening && $hasRegular)
-                        <tr class="text-xs text-slate-600">
-                            <td colspan="4" class="px-4 pt-2.5 pb-1 font-medium">Total Jurnal Harian</td>
-                            <td class="px-4 pt-2.5 pb-1 text-right tabular-nums">
-                                {{ number_format((float) $regularTotals->debit, 0, ',', '.') }}
-                            </td>
-                            <td class="px-4 pt-2.5 pb-1 text-right tabular-nums">
-                                {{ number_format((float) $regularTotals->credit, 0, ',', '.') }}
-                            </td>
-                            <td colspan="2"></td>
-                        </tr>
-                        <tr class="text-xs text-amber-800">
-                            <td colspan="4" class="px-4 py-1 font-medium">Total Saldo Awal</td>
-                            <td class="px-4 py-1 text-right tabular-nums">
-                                {{ number_format((float) $openingTotals->debit, 0, ',', '.') }}
-                            </td>
-                            <td class="px-4 py-1 text-right tabular-nums">
-                                {{ number_format((float) $openingTotals->credit, 0, ',', '.') }}
-                            </td>
-                            <td colspan="2"></td>
-                        </tr>
-                        <tr class="font-semibold border-t border-slate-200">
-                            <td colspan="4" class="px-4 py-2.5">Total Keseluruhan (Harian + Saldo Awal)</td>
-                            <td class="px-4 py-2.5 text-right tabular-nums">
-                                {{ number_format((float) $totals->debit, 0, ',', '.') }}
-                            </td>
-                            <td class="px-4 py-2.5 text-right tabular-nums">
-                                {{ number_format((float) $totals->credit, 0, ',', '.') }}
-                            </td>
-                            <td colspan="2"></td>
-                        </tr>
-                    @else
-                        <tr class="font-semibold">
-                            <td colspan="4" class="px-4 py-3">
-                                {{ $status === 'semua' && $hasOpening ? 'Total Saldo Awal' : 'Total (sesuai filter)' }}
-                            </td>
-                            <td class="px-4 py-3 text-right tabular-nums">
-                                {{ number_format((float) $totals->debit, 0, ',', '.') }}
-                            </td>
-                            <td class="px-4 py-3 text-right tabular-nums">
-                                {{ number_format((float) $totals->credit, 0, ',', '.') }}
-                            </td>
-                            <td colspan="2"></td>
-                        </tr>
-                    @endif
+                <tfoot class="bg-slate-50 border-t border-slate-200 text-slate-900 font-semibold">
+                    <tr>
+                        <td colspan="4" class="px-4 py-3">Total (sesuai filter)</td>
+                        <td class="px-4 py-3 text-right tabular-nums">
+                            {{ number_format((float) ($totals->debit ?? 0), 0, ',', '.') }}
+                        </td>
+                        <td class="px-4 py-3 text-right tabular-nums">
+                            {{ number_format((float) ($totals->credit ?? 0), 0, ',', '.') }}
+                        </td>
+                        <td colspan="2"></td>
+                    </tr>
                 </tfoot>
             </table>
         </div>

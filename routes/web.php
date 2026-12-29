@@ -19,3 +19,9 @@ Route::resource('jurnal-umum', JournalEntryController::class)
 
 Route::get('buku-besar', [GeneralLedgerController::class, 'index'])
     ->name('buku-besar.index');
+
+Route::get('buku-besar', [GeneralLedgerController::class, 'index'])
+    ->name('buku-besar.index');
+
+Route::post('buku-besar/saldo-awal', [GeneralLedgerController::class, 'storeOpeningBalance'])
+    ->name('buku-besar.opening-balance.store');

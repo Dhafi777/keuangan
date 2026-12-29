@@ -2,10 +2,13 @@
     $isEdit = isset($journalEntry);
 
     $accountOptions = $accounts->map(fn ($a) => [
-        'id'   => (string) $a->id,
-        'code' => $a->code,
-        'name' => $a->name,
+        'id'    => (string) $a->id,
+        'code'  => $a->code,
+        'name'  => $a->name,
+        'label' => $a->code . ' - ' . $a->name,
     ])->values();
+
+    $accountLabelMap = $accountOptions->pluck('label', 'id');
 
     $initialLines = old('lines');
     if (!$initialLines) {
@@ -23,6 +26,19 @@
             ];
         }
     }
+
+    // Siapkan field search & open untuk autocomplete di tiap baris
+    $initialLines = collect($initialLines)->map(function ($line) use ($accountLabelMap) {
+        $accId = (string) ($line['account_id'] ?? '');
+        return [
+            'account_id'       => $accId,
+            'search'           => $accountLabelMap->get($accId, ''),
+            'open'             => false,
+            'line_description' => $line['line_description'] ?? '',
+            'debit'            => $line['debit'] ?? '',
+            'credit'           => $line['credit'] ?? '',
+        ];
+    })->values()->all();
 @endphp
 
 <div
@@ -30,10 +46,48 @@
         accounts: @js($accountOptions),
         lines: @js($initialLines),
         addLine() {
-            this.lines.push({ account_id: '', line_description: '', debit: '', credit: '' });
+            this.lines.push({
+                account_id: '',
+                search: '',
+                open: false,
+                line_description: '',
+                debit: '',
+                credit: ''
+            });
         },
         removeLine(index) {
             if (this.lines.length > 2) this.lines.splice(index, 1);
+        },
+        filteredAccounts(query) {
+            const q = (query || '').trim().toLowerCase();
+            if (!q) return this.accounts;
+            return this.accounts
+                .filter(a => a.code.toLowerCase().includes(q) || a.name.toLowerCase().includes(q));
+        },
+        selectAccount(line, acc) {
+            line.account_id = acc.id;
+            line.search = acc.label;
+            line.open = false;
+        },
+        clearAccount(line) {
+            line.account_id = '';
+            line.search = '';
+            line.open = true;
+        },
+        onSearchInput(line) {
+            // Reset ID jika user mengubah teks agar tidak menyimpan akun lama tanpa sengaja
+            line.account_id = '';
+            line.open = true;
+        },
+        closeSearch(line) {
+            line.open = false;
+            // Jika belum ada akun terpilih, biarkan teks kosong agar jelas wajib dipilih
+            if (!line.account_id) {
+                line.search = '';
+            } else {
+                const found = this.accounts.find(a => String(a.id) === String(line.account_id));
+                line.search = found ? found.label : '';
+            }
         },
         accountCode(accountId) {
             const found = this.accounts.find(a => String(a.id) === String(accountId));
@@ -44,6 +98,9 @@
         },
         onCreditInput(line) {
             if (parseFloat(line.credit) > 0) line.debit = '';
+        },
+        get allAccountsSelected() {
+            return this.lines.every(l => String(l.account_id || '').trim() !== '');
         },
         get totalDebit() {
             return this.lines.reduce((sum, l) => sum + (parseFloat(l.debit) || 0), 0);
@@ -57,37 +114,15 @@
         get isBalanced() {
             return this.totalDebit > 0 && this.diff === 0;
         },
+        get canSubmit() {
+            return this.isBalanced && this.allAccountsSelected;
+        },
         formatRupiah(val) {
             return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(val || 0);
         }
     }"
     class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-6"
 >
-    {{-- Jenis Jurnal (Hanya muncul saat Tambah Baru agar tipe data lama tidak berubah tanpa sengaja) --}}
-    @if (!$isEdit)
-        @php
-            $selectedType = old('entry_type', request('type', 'regular'));
-        @endphp
-        <div class="p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-4">
-            <span class="text-xs font-semibold text-slate-600">Jenis Jurnal :</span>
-
-            <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
-                <input type="radio" name="entry_type" value="regular"
-                       @checked($selectedType === 'regular')
-                       class="text-blue-600 focus:ring-blue-500">
-                <span class="font-medium text-slate-800">Jurnal Harian</span>
-                <span class="text-xs text-slate-400">(JU/...)</span>
-            </label>
-
-            <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
-                <input type="radio" name="entry_type" value="opening"
-                       @checked($selectedType === 'opening')
-                       class="text-amber-600 focus:ring-amber-500">
-                <span class="font-medium text-amber-800">Saldo Awal</span>
-                <span class="text-xs text-amber-600">(SA/...)</span>
-            </label>
-        </div>
-    @endif
     {{-- Header Form --}}
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div>
@@ -144,11 +179,11 @@
     </div>
 
     {{-- Tabel Baris Akun --}}
-    <div class="border border-slate-200 rounded-lg overflow-x-auto">
+    <div class="border border-slate-200 rounded-lg overflow-x-auto md:overflow-visible">
         <table class="w-full text-sm">
             <thead class="bg-slate-50 text-slate-500 text-xs uppercase border-b border-slate-200">
                 <tr>
-                    <th class="px-3 py-2.5 text-left min-w-[260px]">Nama Akun *</th>
+                    <th class="px-3 py-2.5 text-left min-w-[280px]">Nama Akun *</th>
                     <th class="px-3 py-2.5 text-left w-24">Ref.</th>
                     <th class="px-3 py-2.5 text-left min-w-[180px]">Catatan Baris</th>
                     <th class="px-3 py-2.5 text-right w-40">Debit</th>
@@ -159,19 +194,65 @@
             <tbody class="divide-y divide-slate-100">
                 <template x-for="(line, index) in lines" :key="index">
                     <tr>
-                        <td class="px-3 py-2">
-                            <select
+                        {{-- Search Berpandu / Autocomplete Akun --}}
+                        <td class="px-3 py-2 relative" @click.outside="closeSearch(line)">
+                            <input
+                                type="hidden"
                                 :name="`lines[${index}][account_id]`"
-                                x-model="line.account_id"
-                                required
-                                class="w-full px-2.5 py-1.5 text-sm rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-blue-500"
+                                :value="line.account_id"
                             >
-                                <option value="">-- Pilih Akun --</option>
-                                @foreach ($accounts as $acc)
-                                    <option value="{{ $acc->id }}">{{ $acc->code }} - {{ $acc->name }}</option>
-                                @endforeach
-                            </select>
+
+                            <div class="relative">
+                                <input
+                                    type="text"
+                                    x-model="line.search"
+                                    @focus="line.open = true"
+                                    @input="onSearchInput(line)"
+                                    @keydown.escape="closeSearch(line)"
+                                    placeholder="Ketik kode atau nama akun (mis. kas)..."
+                                    autocomplete="off"
+                                    class="w-full px-2.5 py-1.5 pr-8 text-sm rounded-lg border bg-white focus:outline-none focus:border-blue-500"
+                                    :class="line.account_id ? 'border-slate-200 text-slate-800' : 'border-amber-300 text-slate-700'"
+                                >
+
+                                <button
+                                    type="button"
+                                    x-show="line.search"
+                                    @click="clearAccount(line)"
+                                    title="Hapus pilihan akun"
+                                    class="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-600 text-xs font-bold"
+                                >
+                                    &times;
+                                </button>
+                            </div>
+
+                            {{-- Daftar Rekomendasi --}}
+                            <div
+                                x-show="line.open"
+                                x-cloak
+                                class="absolute left-3 right-3 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-56 overflow-y-auto z-50 divide-y divide-slate-100"
+                            >
+                                <template x-for="acc in filteredAccounts(line.search)" :key="acc.id">
+                                    <button
+                                        type="button"
+                                        @mousedown.prevent="selectAccount(line, acc)"
+                                        class="w-full px-3 py-2 text-left text-xs hover:bg-blue-50 transition flex items-center gap-2"
+                                        :class="String(line.account_id) === String(acc.id) ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-slate-700'"
+                                    >
+                                        <span class="font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0" x-text="acc.code"></span>
+                                        <span class="truncate" x-text="acc.name"></span>
+                                    </button>
+                                </template>
+
+                                <div
+                                    x-show="filteredAccounts(line.search).length === 0"
+                                    class="px-3 py-2.5 text-xs text-slate-400 italic"
+                                >
+                                    Akun tidak ditemukan. Coba kata kunci lain.
+                                </div>
+                            </div>
                         </td>
+
                         <td class="px-3 py-2">
                             <span class="inline-block px-2 py-1 text-xs font-mono rounded bg-slate-100 text-slate-700"
                                   x-text="accountCode(line.account_id)"></span>
@@ -252,6 +333,9 @@
                     x-text="'Rp ' + formatRupiah(Math.abs(diff)) + (isBalanced ? ' (Balance)' : '')"
                 ></span>
             </div>
+            <p x-show="isBalanced && !allAccountsSelected" class="text-[11px] text-amber-600 text-right">
+                Pilih akun pada semua baris terlebih dahulu.
+            </p>
         </div>
     </div>
 
@@ -263,7 +347,7 @@
         </a>
         <button
             type="submit"
-            :disabled="!isBalanced"
+            :disabled="!canSubmit"
             class="px-5 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition"
         >
             {{ $isEdit ? 'Simpan Perubahan' : 'Simpan Jurnal' }}

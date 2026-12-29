@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Account;
+use App\Models\AccountOpeningBalance;
 use Illuminate\Support\Facades\DB;
 
 class GeneralLedgerService
@@ -16,19 +17,28 @@ class GeneralLedgerService
 
         $accountIds = $accounts->pluck('id');
 
-        $openingRows = DB::table('journal_entry_lines as l')
-            ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
-            ->whereNull('e.deleted_at')
-            ->whereIn('l.account_id', $accountIds)
-            ->where(function ($q) use ($startDate) {
-                $q->where(fn ($sub) => $sub->where('e.entry_type', 'opening')->whereDate('e.transaction_date', '<=', $startDate))
-                  ->orWhere(fn ($sub) => $sub->where('e.entry_type', 'regular')->whereDate('e.transaction_date', '<', $startDate));
-            })
-            ->groupBy('l.account_id')
-            ->selectRaw('l.account_id, SUM(l.debit) as total_debit, SUM(l.credit) as total_credit')
+        // Ambil saldo awal manual terbaru per akun dengan period_date <= $startDate
+        $manualOpenings = AccountOpeningBalance::query()
+            ->whereIn('account_id', $accountIds)
+            ->whereDate('period_date', '<=', $startDate)
+            ->orderByDesc('period_date')
+            ->orderByDesc('id')
             ->get()
+            ->unique('account_id')
             ->keyBy('account_id');
 
+        // Akumulasi transaksi reguler sebelum $startDate
+        $priorRows = DB::table('journal_entry_lines as l')
+            ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
+            ->whereNull('e.deleted_at')
+            ->where('e.entry_type', 'regular')
+            ->whereIn('l.account_id', $accountIds)
+            ->whereDate('e.transaction_date', '<', $startDate)
+            ->select('l.account_id', 'e.transaction_date', 'l.debit', 'l.credit')
+            ->get()
+            ->groupBy('account_id');
+
+        // Mutasi dalam rentang $startDate s/d $endDate
         $mutationRows = DB::table('journal_entry_lines as l')
             ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
             ->whereNull('e.deleted_at')
@@ -52,19 +62,35 @@ class GeneralLedgerService
         $ledgers = [];
 
         foreach ($accounts as $account) {
-            $op = $openingRows->get($account->id);
-            $mutations = $mutationRows->get($account->id, collect());
-
-            if (!$accountId && !$op && $mutations->isEmpty()) {
-                continue;
-            }
+            $manualOpening = $manualOpenings->get($account->id);
+            $priors        = $priorRows->get($account->id, collect());
+            $mutations     = $mutationRows->get($account->id, collect());
 
             $isDebitNormal = $account->normal_balance === 'debit';
-            $running = $op
-                ? ($isDebitNormal
-                    ? (float) $op->total_debit - (float) $op->total_credit
-                    : (float) $op->total_credit - (float) $op->total_debit)
-                : 0.0;
+            $openingDebit  = 0.0;
+            $openingCredit = 0.0;
+
+            if ($manualOpening) {
+                if ($manualOpening->position === 'debit') {
+                    $openingDebit = (float) $manualOpening->amount;
+                } else {
+                    $openingCredit = (float) $manualOpening->amount;
+                }
+            }
+
+            // Tambahkan transaksi reguler sebelum $startDate (mulai sejak tanggal saldo awal jika ada)
+            $cutoffDate = $manualOpening ? $manualOpening->period_date->format('Y-m-d') : null;
+            foreach ($priors as $p) {
+                if ($cutoffDate && $p->transaction_date < $cutoffDate) {
+                    continue;
+                }
+                $openingDebit  += (float) $p->debit;
+                $openingCredit += (float) $p->credit;
+            }
+
+            $running = $isDebitNormal
+                ? ($openingDebit - $openingCredit)
+                : ($openingCredit - $openingDebit);
 
             $openingSplit = $this->splitBalance($running, $isDebitNormal);
             $rows = [];
@@ -90,8 +116,14 @@ class GeneralLedgerService
 
             $endingSplit = $this->splitBalance($running, $isDebitNormal);
 
+            // Tetap tampilkan akun jika sedang difilter, punya saldo awal, atau punya mutasi
+            if (!$accountId && !$manualOpening && $openingSplit['debit'] == 0 && $openingSplit['credit'] == 0 && $mutations->isEmpty()) {
+                continue;
+            }
+
             $ledgers[] = [
                 'account'        => $account,
+                'manual_opening' => $manualOpening,
                 'opening_debit'  => $openingSplit['debit'],
                 'opening_credit' => $openingSplit['credit'],
                 'rows'           => $rows,
@@ -101,6 +133,36 @@ class GeneralLedgerService
         }
 
         return $ledgers;
+    }
+
+    public function getOpeningBalanceSummary(string $startDate): array
+    {
+        $manualOpenings = AccountOpeningBalance::query()
+            ->whereDate('period_date', '<=', $startDate)
+            ->orderByDesc('period_date')
+            ->orderByDesc('id')
+            ->get()
+            ->unique('account_id');
+
+        $totalDebit  = 0.0;
+        $totalCredit = 0.0;
+
+        foreach ($manualOpenings as $item) {
+            if ($item->position === 'debit') {
+                $totalDebit += (float) $item->amount;
+            } else {
+                $totalCredit += (float) $item->amount;
+            }
+        }
+
+        $diff = abs($totalDebit - $totalCredit);
+
+        return [
+            'total_debit'  => $totalDebit,
+            'total_credit' => $totalCredit,
+            'diff'         => $diff,
+            'is_balanced'  => $diff < 0.01,
+        ];
     }
 
     private function splitBalance(float $signed, bool $isDebitNormal): array

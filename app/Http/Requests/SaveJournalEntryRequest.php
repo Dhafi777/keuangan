@@ -17,7 +17,6 @@ class SaveJournalEntryRequest extends FormRequest
     {
         return [
             'transaction_date'          => ['required', 'date'],
-            'entry_type'                => ['nullable', Rule::in(['regular', 'opening'])],
             'reference_note'            => ['nullable', 'string', 'max:100'],
             'description'               => ['required', 'string', 'max:255'],
             'attachment'                => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],

@@ -13,43 +13,47 @@ use Illuminate\View\View;
 
 class JournalEntryController extends Controller
 {
-    private const ALLOWED_TABS = ['semua', 'harian', 'ada_bukti', 'tanpa_bukti', 'saldo_awal', 'terhapus'];
+    private const ALLOWED_TABS = ['semua', 'ada_bukti', 'tanpa_bukti', 'terhapus'];
+
+    private const ALLOWED_SORTS = [
+        'date'   => 'transaction_date',
+        'debit'  => 'total_debit',
+        'credit' => 'total_credit',
+    ];
 
     public function index(Request $request): View
     {
         $requestedStatus = $request->string('status', 'semua')->toString();
         $status = in_array($requestedStatus, self::ALLOWED_TABS, true) ? $requestedStatus : 'semua';
+        $requestedSort = $request->string('sort', 'date')->toString();
+        $sort = array_key_exists($requestedSort, self::ALLOWED_SORTS) ? $requestedSort : 'date';
+        $dir  = $request->string('dir', 'desc')->toString() === 'asc' ? 'asc' : 'desc';
 
-        // Counter per tab agar tidak ada data "tersembunyi"
+        // Counter per tab (murni transaksi harian / regular)
         $countRow = DB::table('journal_entries')
+            ->where('entry_type', 'regular')
             ->selectRaw("
                 SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END) as semua,
-                SUM(CASE WHEN deleted_at IS NULL AND entry_type = 'regular' THEN 1 ELSE 0 END) as harian,
-                SUM(CASE WHEN deleted_at IS NULL AND entry_type = 'regular' AND attachment_path IS NOT NULL THEN 1 ELSE 0 END) as ada_bukti,
-                SUM(CASE WHEN deleted_at IS NULL AND entry_type = 'regular' AND attachment_path IS NULL THEN 1 ELSE 0 END) as tanpa_bukti,
-                SUM(CASE WHEN deleted_at IS NULL AND entry_type = 'opening' THEN 1 ELSE 0 END) as saldo_awal,
+                SUM(CASE WHEN deleted_at IS NULL AND attachment_path IS NOT NULL THEN 1 ELSE 0 END) as ada_bukti,
+                SUM(CASE WHEN deleted_at IS NULL AND attachment_path IS NULL THEN 1 ELSE 0 END) as tanpa_bukti,
                 SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) as terhapus
             ")
             ->first();
 
         $tabCounts = [
             'semua'       => (int) ($countRow->semua ?? 0),
-            'harian'      => (int) ($countRow->harian ?? 0),
             'ada_bukti'   => (int) ($countRow->ada_bukti ?? 0),
             'tanpa_bukti' => (int) ($countRow->tanpa_bukti ?? 0),
-            'saldo_awal'  => (int) ($countRow->saldo_awal ?? 0),
             'terhapus'    => (int) ($countRow->terhapus ?? 0),
         ];
 
-        $baseQuery = JournalEntry::query();
+        $baseQuery = JournalEntry::query()->where('entry_type', 'regular');
 
         match ($status) {
-            'harian'      => $baseQuery->where('entry_type', 'regular'),
-            'ada_bukti'   => $baseQuery->where('entry_type', 'regular')->whereNotNull('attachment_path'),
-            'tanpa_bukti' => $baseQuery->where('entry_type', 'regular')->whereNull('attachment_path'),
-            'saldo_awal'  => $baseQuery->where('entry_type', 'opening'),
+            'ada_bukti'   => $baseQuery->whereNotNull('attachment_path'),
+            'tanpa_bukti' => $baseQuery->whereNull('attachment_path'),
             'terhapus'    => $baseQuery->onlyTrashed(),
-            default       => null, // 'semua': seluruh jurnal aktif (Harian + Saldo Awal)
+            default       => null,
         };
 
         if ($search = trim($request->string('q')->toString())) {
@@ -66,29 +70,26 @@ class JournalEntryController extends Controller
             $baseQuery->whereDate('transaction_date', '<=', $request->input('end_date'));
         }
 
-        $totalsByType = DB::table('journal_entry_lines as l')
-            ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
-            ->whereIn('l.journal_entry_id', (clone $baseQuery)->select('id'))
-            ->groupBy('e.entry_type')
-            ->selectRaw('e.entry_type, COALESCE(SUM(l.debit), 0) as debit, COALESCE(SUM(l.credit), 0) as credit')
-            ->get()
-            ->keyBy('entry_type');
+        $totals = DB::table('journal_entry_lines')
+            ->whereIn('journal_entry_id', (clone $baseQuery)->select('id'))
+            ->selectRaw('COALESCE(SUM(debit), 0) as debit, COALESCE(SUM(credit), 0) as credit')
+            ->first();
 
-        $regularTotals = $totalsByType->get('regular');
-        $openingTotals = $totalsByType->get('opening');
-
-        $totals = (object) [
-            'debit'  => (float) ($regularTotals->debit ?? 0) + (float) ($openingTotals->debit ?? 0),
-            'credit' => (float) ($regularTotals->credit ?? 0) + (float) ($openingTotals->credit ?? 0),
-        ];
-
-        $entries = $baseQuery
+       $entriesQuery = $baseQuery
             ->with('lines.account')
             ->withSum('lines as total_debit', 'debit')
-            ->withSum('lines as total_credit', 'credit')
-            ->orderByRaw("CASE WHEN entry_type = 'opening' THEN 0 ELSE 1 END")
-            ->orderByDesc('transaction_date')
-            ->orderByDesc('id')
+            ->withSum('lines as total_credit', 'credit');
+
+        if ($sort === 'date') {
+            $entriesQuery->orderBy('transaction_date', $dir)->orderBy('id', $dir);
+        } else {
+            $entriesQuery
+                ->orderBy(self::ALLOWED_SORTS[$sort], $dir)
+                ->orderByDesc('transaction_date')
+                ->orderByDesc('id');
+        }
+
+        $entries = $entriesQuery
             ->paginate(25)
             ->withQueryString();
 
@@ -96,9 +97,9 @@ class JournalEntryController extends Controller
             'entries',
             'status',
             'totals',
-            'regularTotals',
-            'openingTotals',
-            'tabCounts'
+            'tabCounts',
+            'sort',
+            'dir'
         ));
     }
 
