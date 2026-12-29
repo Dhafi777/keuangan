@@ -10,6 +10,10 @@ Route::post('jurnal-umum/{journalEntry}/restore', [JournalEntryController::class
     ->withTrashed()
     ->name('jurnal-umum.restore');
 
+Route::delete('jurnal-umum/{journalEntry}/force-delete', [JournalEntryController::class, 'forceDelete'])
+    ->withTrashed()
+    ->name('jurnal-umum.force-delete');
+
 Route::resource('jurnal-umum', JournalEntryController::class)
     ->parameters(['jurnal-umum' => 'journalEntry']);
 

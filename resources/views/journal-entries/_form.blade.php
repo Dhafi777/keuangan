@@ -63,6 +63,31 @@
     }"
     class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-6"
 >
+    {{-- Jenis Jurnal (Hanya muncul saat Tambah Baru agar tipe data lama tidak berubah tanpa sengaja) --}}
+    @if (!$isEdit)
+        @php
+            $selectedType = old('entry_type', request('type', 'regular'));
+        @endphp
+        <div class="p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-4">
+            <span class="text-xs font-semibold text-slate-600">Jenis Jurnal :</span>
+
+            <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
+                <input type="radio" name="entry_type" value="regular"
+                       @checked($selectedType === 'regular')
+                       class="text-blue-600 focus:ring-blue-500">
+                <span class="font-medium text-slate-800">Jurnal Harian</span>
+                <span class="text-xs text-slate-400">(JU/...)</span>
+            </label>
+
+            <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
+                <input type="radio" name="entry_type" value="opening"
+                       @checked($selectedType === 'opening')
+                       class="text-amber-600 focus:ring-amber-500">
+                <span class="font-medium text-amber-800">Saldo Awal</span>
+                <span class="text-xs text-amber-600">(SA/...)</span>
+            </label>
+        </div>
+    @endif
     {{-- Header Form --}}
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div>

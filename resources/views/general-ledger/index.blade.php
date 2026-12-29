@@ -6,6 +6,7 @@
 @section('content')
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h1 class="text-2xl font-bold text-slate-900">Buku Besar</h1>
+        <p class="text-xs text-slate-500 mt-0.5">Menampilkan seluruh jurnal aktif, termasuk Saldo Awal.</p>
         <a href="{{ route('jurnal-umum.index') }}"
            class="px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">
             Kembali ke Jurnal Umum
@@ -81,7 +82,17 @@
                             {{-- Baris Saldo Awal --}}
                             <tr class="bg-blue-50/30 font-medium text-slate-700">
                                 <td class="px-4 py-2.5 whitespace-nowrap">{{ \Carbon\Carbon::parse($startDate)->format('d/m/Y') }}</td>
-                                <td class="px-4 py-2.5 text-slate-400">-</td>
+                                <td class="px-4 py-2.5 whitespace-nowrap">
+                                <td class="px-4 py-2.5 whitespace-nowrap">
+                                        @if ($ledger['opening_debit'] > 0 || $ledger['opening_credit'] > 0)
+                                        <a href="{{ route('jurnal-umum.index', ['status' => 'semua', 'end_date' => $startDate]) }}"
+                                        class="text-xs font-medium text-amber-700 hover:underline">
+                                            Lihat Sumber
+                                        </a>
+                                        @else
+                                            <span class="text-slate-400">-</span>
+                                        @endif
+                                    </td>
                                 <td class="px-4 py-2.5">SALDO AWAL</td>
                                 <td class="px-4 py-2.5 text-center font-mono text-xs">{{ $ledger['account']->code }}</td>
                                 <td class="px-4 py-2.5 text-right">-</td>
